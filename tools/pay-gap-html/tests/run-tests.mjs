@@ -53,13 +53,12 @@ function startServer() {
   const pageBytes = fs.readFileSync(PAGE);
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
-    if (url.pathname === "/favicon.ico") { res.writeHead(204); res.end(); return; } // the browser asks for it on the host page
     requests.push(req.method + " " + url.pathname + url.search);
     if (url.pathname === "/host.html") {
       const name = url.searchParams.get("name") || "pay-gap.html";
       const csp = url.searchParams.get("csp") || "strict";
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(`<!doctype html><title>host</title><body style="margin:0"><iframe id="f" sandbox="allow-scripts" src="/page/${name}?csp=${csp}" style="width:100%;height:100vh;border:0"></iframe></body>`);
+      res.end(`<!doctype html><title>host</title><link rel="icon" href="data:,"><body style="margin:0"><iframe id="f" sandbox="allow-scripts" src="/page/${name}?csp=${csp}" style="width:100%;height:100vh;border:0"></iframe></body>`);
       return;
     }
     if (url.pathname.startsWith("/page/")) {
@@ -110,16 +109,20 @@ async function openPage(browser, port, { name = "pay-gap.html", csp = "strict" }
   return { ctx, page, frame, net, consoleMsgs };
 }
 
-async function drive(frame, file, { reps = "100", pcts = null, remedy = true, outcome, group, reference } = {}) {
+async function drive(frame, file, { reps = "100", pcts = null, remedy = true, outcome, group, reference, factors = ["years", "education", "department", "grade"], idCol = null } = {}) {
   const t0 = Date.now();
   await frame.setInputFiles("#file", file);
   await frame.waitForSelector("#s-cols:not([hidden])", { timeout: 120000 });
   const loadMs = Date.now() - t0;
   const cols = await frame.evaluate(() => document.getElementById("file-info").textContent);
+  const factorList = await frame.$$eval("#factors input", (els) => els.map((e) => [e.dataset.col, e.checked]));
   await frame.selectOption("#outcome", outcome);
   await frame.selectOption("#group", group);
   await frame.selectOption("#reference", reference);
   await frame.selectOption("#reps", reps);
+  const afterMap = await frame.$$eval("#factors input", (els) => els.map((e) => [e.dataset.col, e.checked]));
+  for (const f of factors) await frame.check(`#factors input[data-col="${f}"]`);
+  if (idCol !== null) await frame.selectOption("#idcol", { label: idCol });
   if (pcts !== null) {
     for (const cb of await frame.$$("#pcts input")) await cb.setChecked(pcts.includes(Number(await cb.getAttribute("value"))));
   }
@@ -132,7 +135,8 @@ async function drive(frame, file, { reps = "100", pcts = null, remedy = true, ou
   const err = await frame.evaluate(() => { const e = document.getElementById("error"); return e.hidden ? null : e.textContent; });
   const spy = await frame.evaluate(() => JSON.parse(JSON.stringify(window.__spy)));
   const results = err ? null : await frame.evaluate(() => JSON.parse(JSON.stringify(window.__payGapResults, (k, v) => (typeof v === "number" && !isFinite(v) ? "NaN" : v))));
-  return { loadMs, runMs, err, spy, results, info: cols };
+  const firstLabel = err || !remedy ? null : await frame.$eval("#adj tbody tr td", (td) => td.textContent).catch(() => null);
+  return { loadMs, runMs, err, spy, results, info: cols, factorList, afterMap, firstLabel };
 }
 
 const DEFAULTS = { outcome: "salary", group: "gender", reference: "M" };
@@ -165,6 +169,16 @@ async function main() {
       note("sandbox", "csv", { loadMs: csvRun.loadMs, runMs: csvRun.runMs, err: csvRun.err, info: csvRun.info, spy: { ...csvRun.spy, longTasks: csvRun.spy.longTasks.length } });
       note("sandbox", "xlsx", { loadMs: xlsxRun.loadMs, runMs: xlsxRun.runMs, err: xlsxRun.err, info: xlsxRun.info });
       if (csvRun.err || xlsxRun.err) fail("sandbox", `run error: ${csvRun.err || xlsxRun.err}`);
+      // factor list: pay and group columns absent, nothing ticked for the user, row labels
+      const names = csvRun.factorList.map(([c]) => c);
+      note("sandbox", "factorList", csvRun.factorList);
+      if (names.includes("salary") || names.includes("gender")) fail("sandbox", "pay or group column listed as a factor");
+      if (csvRun.factorList.some(([, on]) => on) || csvRun.afterMap.some(([, on]) => on)) fail("sandbox", "a factor was ticked by default");
+      note("sandbox", "remedyFirstLabelDefault", csvRun.firstLabel);
+      if (!/^(Ligne|Row) \d+$/.test(csvRun.firstLabel || "")) fail("sandbox", "default remedy label is not the row number: " + csvRun.firstLabel);
+      const idRun = await drive(s.frame, small, { ...DEFAULTS, pcts: [50], idCol: "id" });
+      note("sandbox", "remedyFirstLabelWithId", idRun.firstLabel);
+      if (!/^E\d{6}$/.test(idRun.firstLabel || "")) fail("sandbox", "identifier column not used as remedy label: " + idRun.firstLabel);
       if (JSON.stringify(csvRun.results) !== JSON.stringify(xlsxRun.results)) fail("sandbox", "CSV and XLSX results differ");
       else note("sandbox", "csvEqualsXlsx", true);
       const m = csvRun.results?.mean?.result;
@@ -311,6 +325,9 @@ async function main() {
     await browser.close();
     server.close();
     report.serverRequests = requests;
+    const stray = requests.filter((r) => !/^GET \/(host\.html|page\/)/.test(r));
+    report.strayServerRequests = stray;
+    if (stray.length) { (report.checks.network ||= { failures: [] }).failures = [`server saw requests beyond the pages: ${JSON.stringify(stray)}`]; console.log("FAIL network", stray); }
     report.finishedAt = new Date().toISOString();
     const dest = path.join(ROOT, "dist/pay-gap-test-report.json");
     fs.mkdirSync(path.dirname(dest), { recursive: true });

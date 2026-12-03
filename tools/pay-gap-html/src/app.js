@@ -230,6 +230,7 @@
     if (g) $("group").value = g;
     onGroupChange(true);
     renderFactors();
+    renderIdSelect();
     renderOptions();
     $("s-cols").hidden = false;
     $("s-opts").hidden = false;
@@ -252,25 +253,44 @@
     $("cmp-wrap").hidden = others.length <= 1;
     if (others.length > 1) fillSelect($("compared"), others.map(function (v) { return { value: v, text: v }; }), true);
   }
+  // The factor list: every column except the ones chosen as pay and group. Nothing is ticked for the
+  // user; a tick or a number/category choice survives a change of the pay or group column.
   function renderFactors() {
     var box = $("factors");
+    var ticked = {}, kinds = {};
+    var oldCbs = box.querySelectorAll("input[type=checkbox]");
+    for (var q = 0; q < oldCbs.length; q++) {
+      var oc = oldCbs[q].getAttribute("data-col");
+      ticked[oc] = oldCbs[q].checked;
+    }
+    var oldKinds = box.querySelectorAll("select");
+    for (var z = 0; z < oldKinds.length; z++) kinds[oldKinds[z].getAttribute("data-kind")] = oldKinds[z].value;
     box.textContent = "";
     var tb = state.table;
     for (var i = 0; i < tb.cols.length; i++) {
+      if (tb.cols[i] === $("outcome").value || tb.cols[i] === $("group").value) continue;
       var id = "f" + i;
-      var idLike = tb.types[i] === "cat" && tb.distinct[i] > Math.max(50, tb.rows.length * 0.5);
-      var wasteful = idLike || /^(id|no|num|matricule|employee.?(id|no|number)|n[°o]\s*employ)/i.test(tb.cols[i]);
       var cb = el("input", { type: "checkbox", id: id, "data-col": tb.cols[i] });
-      var defaultOn = !wasteful && !/sal|pay|wage|remun/i.test(tb.cols[i]) && tb.cols[i] !== $("group").value && tb.cols[i] !== $("outcome").value;
-      cb.checked = defaultOn;
+      cb.checked = ticked[tb.cols[i]] === true;
       var kind = el("select", { "aria-label": tb.cols[i] + " type", "data-kind": tb.cols[i] });
       kind.appendChild(option("num", ""));
       kind.appendChild(option("cat", ""));
-      kind.value = tb.types[i];
+      kind.value = kinds[tb.cols[i]] || tb.types[i];
       var lab = el("label", { for: id, text: tb.cols[i] });
       box.appendChild(el("div", { class: "f" }, [cb, lab, kind]));
     }
     renderFactorTypes();
+  }
+  // Optional identifier column, only used to label rows in the remedy list.
+  function renderIdSelect() {
+    var sel = $("idcol");
+    sel.textContent = "";
+    var none = option("", "");
+    none.setAttribute("data-i", "idNone");
+    none.textContent = t("idNone");
+    sel.appendChild(none);
+    for (var i = 0; i < state.table.cols.length; i++) sel.appendChild(option(String(i), state.table.cols[i]));
+    sel.value = "";
   }
   function renderFactorTypes() {
     var sels = document.querySelectorAll("#factors select");
@@ -331,6 +351,7 @@
       var kindSel = document.querySelector('#factors select[data-kind="' + col.replace(/(["\\])/g, "\\$1") + '"]');
       (kindSel && kindSel.value === "num" ? spec.continuous : spec.categorical).push(col);
     }
+    spec.idColumn = $("idcol").value === "" ? -1 : parseInt($("idcol").value, 10);
     spec.pcts = [];
     var pc = document.querySelectorAll("#pcts input:checked");
     for (var p = 0; p < pc.length; p++) spec.pcts.push(parseInt(pc[p].value, 10));
@@ -613,7 +634,6 @@
       card(t("gapBefore"), fmt(rem.original_unexplained_gap)),
       card(t("gapAfter"), fmt(rem.new_unexplained_gap)),
     ]));
-    var idCol = state.results.spec.idColumn;
     var keep = state.results.built.keep;
     var rows = adj.map(function (a) {
       var line = keep[a.index];
@@ -647,7 +667,7 @@
   // The row as the user knows it: the first non-numeric text column of the file when it looks
   // like a name or an identifier, else the spreadsheet line number.
   function labelFor(line) {
-    var tb = state.table, idc = state.idColumn;
+    var tb = state.table, idc = state.results ? state.results.spec.idColumn : -1;
     if (idc >= 0) { var v = tb.rows[line][idc]; if (v !== null) return String(v); }
     return t("row") + " " + (line + 2);
   }
@@ -775,11 +795,6 @@
   function useSheet(i) {
     state.sheetIndex = i;
     state.table = tableFrom(state.sheets[i].rows);
-    // an identifier column for display, never sent to the engine
-    state.idColumn = -1;
-    for (var c = 0; c < state.table.cols.length; c++) {
-      if (/^(id|matricule|employee.?(id|no|number)|n[°o]\s*employ|nom|name|employ)/i.test(state.table.cols[c])) { state.idColumn = c; break; }
-    }
     refreshFileInfo();
     setupMapping();
     syncRemedyFields();
