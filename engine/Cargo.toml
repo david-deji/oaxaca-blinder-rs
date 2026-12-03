@@ -54,7 +54,7 @@ partner-access = []
 # Opt-in (off by default): `decompose` in slices (engine/src/analysis/chunked.rs), for a host that
 # cannot leave one call running, such as a browser page with no workers. Combine with `wasm` for the
 # `ChunkedDecomposition` handle. The default blobs Meridian ships do not carry it.
-chunked = []
+chunked = ["oaxaca_blinder/bootstrap-job"]
 wasm = [
     "wasm-bindgen",
     "serde-wasm-bindgen",

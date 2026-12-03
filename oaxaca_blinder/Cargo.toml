@@ -49,6 +49,10 @@ wasm-threads = []
 # reweighting, JMP changes over time, nearest-neighbour and propensity-score matching. Results
 # may change in any release. OFF by default; the CLI `--analysis-type akm|match` needs it too.
 experimental = []
+# `BootstrapJob`: the bootstrap in slices, for a host that cannot leave one call running (the
+# single-file pay-gap page). OFF by default so the default build, and the WASM blobs Meridian ships, are
+# byte-unchanged.
+bootstrap-job = []
 
 [dev-dependencies]
 assert_cmd = "2.0"

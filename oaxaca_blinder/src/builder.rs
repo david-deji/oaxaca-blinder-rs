@@ -28,9 +28,6 @@ use crate::rows::{
 };
 use crate::types::{ComponentResult, DecompositionDetail, OaxacaResults, TwoFoldResults};
 
-mod job;
-pub use job::BootstrapJob;
-
 /// The number of bootstrap replicates a run uses when [`OaxacaBuilder::bootstrap_reps`] is not
 /// called: 100. A percentile confidence interval needs at least 41. The command line tool uses
 /// the same default for `--bootstrap-reps`.
@@ -2065,6 +2062,13 @@ impl OaxacaBuilder {
 }
 
 impl OaxacaResults {}
+
+// The sliced bootstrap lives in its own file. Declared after the code above, not before it, so the
+// line numbers of that code (they appear in panic locations inside the shipped WASM) do not move.
+#[cfg(feature = "bootstrap-job")]
+mod job;
+#[cfg(feature = "bootstrap-job")]
+pub use job::BootstrapJob;
 
 #[cfg(test)]
 mod tests {

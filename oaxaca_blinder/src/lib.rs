@@ -69,7 +69,7 @@ static MEM_PROFILE_ALLOCATOR: mem_profile::TrackingAllocator = mem_profile::Trac
 #[cfg(feature = "experimental")]
 #[cfg_attr(docsrs, doc(cfg(feature = "experimental")))]
 pub use akm::{AkmBuilder, AkmResult};
-pub use builder::{BootstrapJob, OaxacaBuilder, DEFAULT_BOOTSTRAP_REPS};
+pub use builder::{OaxacaBuilder, DEFAULT_BOOTSTRAP_REPS};
 pub use decomposition::{BudgetAdjustment, ReferenceCoefficients};
 #[cfg(feature = "experimental")]
 #[cfg_attr(docsrs, doc(cfg(feature = "experimental")))]
@@ -111,6 +111,9 @@ pub fn qr_coefficients(x_rows: &[Vec<f64>], y: &[f64], tau: f64) -> Result<Vec<f
     let yv = Array1::from(y.to_vec());
     crate::math::quantile_regression::solve_qr(&x, &yv, tau)
 }
+
+#[cfg(feature = "bootstrap-job")]
+pub use builder::BootstrapJob;
 
 #[cfg(test)]
 mod tests {
