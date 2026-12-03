@@ -53,6 +53,7 @@ function startServer() {
   const pageBytes = fs.readFileSync(PAGE);
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
+    if (url.pathname === "/favicon.ico") { res.writeHead(204); res.end(); return; } // the browser asks for it on the host page
     requests.push(req.method + " " + url.pathname + url.search);
     if (url.pathname === "/host.html") {
       const name = url.searchParams.get("name") || "pay-gap.html";
