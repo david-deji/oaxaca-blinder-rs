@@ -2,7 +2,7 @@
 # build-pay-gap-html.sh -- build dist/pay-gap.html, the single-file pay-gap page (issue #125).
 #
 # One HTML file: the engine WASM (sequential build, stable toolchain, no threads), the wasm-bindgen
-# glue, a SheetJS reader and the page, all inline. Nothing is fetched at run time.
+# glue and the Meridian analysis screens (Vue, Velvet styles and fonts), all inline. Nothing is fetched at run time.
 #
 # The engine blob is built with the same recipe and flags as the Meridian sequential blob
 # (scripts/wasm-recipe.sh) plus the `chunked` feature, which adds the sliced-bootstrap handle the
@@ -43,11 +43,20 @@ rm -rf "$OUT"
 wasm-bindgen "$RAW" --out-dir "$OUT" --out-name pay_equity_engine --target no-modules \
     --remove-name-section --remove-producers-section
 
+# The UI: the Meridian screens from the app checkout (MERIDIAN_FRONTEND, default the sibling
+# ../pay-equity-app/frontend), built as one script and one stylesheet by that checkout's own vite.
+FRONTEND="${MERIDIAN_FRONTEND:-$PWD/../pay-equity-app/frontend}"
+[ -d "$FRONTEND/node_modules/vite" ] || { echo "the Meridian frontend with its node_modules is needed at $FRONTEND (set MERIDIAN_FRONTEND)" >&2; exit 1; }
+export MERIDIAN_FRONTEND="$FRONTEND"
+ln -sfn "$FRONTEND/node_modules" tools/pay-gap-html/app/node_modules
+node "$FRONTEND/node_modules/vite/bin/vite.js" build --config tools/pay-gap-html/app/vite.config.mjs
+
 RAW_SHA=$(sha256sum "$RAW" | cut -d' ' -f1)
 COMMIT=$(git rev-parse HEAD)
 mkdir -p dist
 python3 -I tools/pay-gap-html/build.py \
     --glue "$OUT/pay_equity_engine.js" --wasm "$OUT/pay_equity_engine_bg.wasm" \
+    --app-js target/pay-gap-app/app.js --app-css target/pay-gap-app/app.css \
     --raw-sha "$RAW_SHA" --commit "$COMMIT" --out dist/pay-gap.html
 
 SIZE=$(stat -c %s dist/pay-gap.html)

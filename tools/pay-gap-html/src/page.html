@@ -3,89 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Écart salarial</title>
+<title>Analyse statistique</title>
 <link rel="icon" href="data:,">
 <style>
 /*@@CSS@@*/
 </style>
 </head>
 <body>
-<main>
-<header>
-  <h1 id="title" data-i="title"></h1>
-  <button type="button" id="lang" data-i="langSwitch"></button>
-</header>
-
-<section id="s-file">
-  <h2 data-i="stepFile"></h2>
-  <div class="drop" id="drop">
-    <input type="file" id="file" accept=".xlsx,.csv,.txt" aria-label="file">
-    <span class="muted" data-i="dropHint"></span>
-  </div>
-  <div class="row" style="margin-top:8px">
-    <div id="sheet-wrap" hidden><label for="sheet" data-i="sheet"></label><select id="sheet"></select></div>
-    <div class="muted" id="file-info" aria-live="polite"></div>
-  </div>
-</section>
-
-<section id="s-cols" hidden>
-  <h2 data-i="stepCols"></h2>
-  <div class="grid">
-    <div><label for="outcome" data-i="outcome"></label><select id="outcome"></select></div>
-    <div><label for="group" data-i="group"></label><select id="group"></select></div>
-    <div><label for="reference" data-i="reference"></label><select id="reference"></select></div>
-    <div id="cmp-wrap" hidden><label for="compared" data-i="compared"></label><select id="compared"></select></div>
-    <div><label for="scheme" data-i="scheme"></label>
-      <select id="scheme"><option value="GroupB" data-i="schemeRef"></option><option value="Pooled" data-i="schemePooled"></option></select></div>
-  </div>
-  <div class="grid" style="margin-top:12px">
-    <div><label for="idcol" data-i="idColumn"></label><select id="idcol"></select></div>
-  </div>
-  <h3 data-i="factors"></h3>
-  <div class="factors" id="factors"></div>
-</section>
-
-<section id="s-opts" hidden>
-  <h2 data-i="stepOptions"></h2>
-  <div class="row">
-    <div><label data-i="percentiles"></label>
-      <div class="checks" id="pcts"></div></div>
-    <div><label for="reps" data-i="reps"></label>
-      <select id="reps"><option value="0" data-i="repsNone"></option><option value="50">50</option><option value="100" selected>100</option><option value="200">200</option><option value="500">500</option></select></div>
-  </div>
-  <div class="row" style="margin-top:10px">
-    <div class="checks"><label><input type="checkbox" id="remedy" checked> <span data-i="remedy"></span></label></div>
-    <div class="rem"><label for="budget" data-i="budget"></label><input type="number" id="budget" min="0" step="any" value="0"></div>
-    <div class="rem"><label for="target" data-i="target"></label>
-      <select id="target"><option value="Reference" data-i="targetRef"></option><option value="Pooled" data-i="targetPooled"></option></select></div>
-    <div class="rem"><label for="strategy" data-i="strategy"></label>
-      <select id="strategy"><option value="Greedy" data-i="stratGreedy"></option><option value="Equitable" data-i="stratEq"></option></select></div>
-    <div class="rem"><label for="mingap" data-i="minGap"></label><input type="number" id="mingap" min="0" step="any" value="0" style="width:90px"></div>
-  </div>
-  <div class="row" style="margin-top:14px">
-    <button type="button" class="primary" id="run" data-i="run"></button>
-    <button type="button" id="cancel" data-i="cancel" hidden></button>
-    <span class="muted" id="stage" aria-live="polite"></span>
-  </div>
-  <div class="bar" id="bar" hidden><i id="bar-i"></i></div>
-  <div class="err" id="error" role="alert" hidden></div>
-</section>
-
-<section id="s-res" hidden>
-  <h2 data-i="resultsTitle"></h2>
-  <div id="res"></div>
-</section>
-</main>
-
+<div id="app"></div>
 <script type="application/octet-stream" id="engine-gz">/*@@WASM_GZ_B64@@*/</script>
 <script>
-/*@@XLSX@@*/
-</script>
-<script>
 /*@@GLUE@@*/
-</script>
-<script>
-/*@@I18N@@*/
 </script>
 <script>
 /*@@APP@@*/

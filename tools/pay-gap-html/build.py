@@ -49,15 +49,15 @@ def main():
     ap.add_argument("--wasm", required=True)
     ap.add_argument("--raw-sha", required=True)
     ap.add_argument("--commit", required=True)
+    ap.add_argument("--app-js", required=True)
+    ap.add_argument("--app-css", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
     src = HERE / "src"
     page = read(src / "page.html")
-    css = read(src / "page.css")
-    i18n = read(src / "i18n.js")
-    app = read(src / "app.js")
-    xlsx = read(HERE / "vendor" / "xlsx.mini.min.js")
+    css = read(a.app_css)
+    app = read(a.app_js).replace("</script", "<\\/script")
     glue = read(a.glue)
 
     glue, n = neutralise_glue_fetch(glue)
@@ -65,7 +65,7 @@ def main():
     if n != 1:
         sys.exit("build.py: expected exactly one fetch call in the wasm-bindgen glue; its layout changed")
 
-    for name, text in (("xlsx", xlsx), ("glue", glue), ("i18n", i18n), ("app", app)):
+    for name, text in (("glue", glue), ("app", app)):
         must_be_inlinable(name, text)
 
     wasm = pathlib.Path(a.wasm).read_bytes()
@@ -80,9 +80,7 @@ def main():
     for marker, value in (
         ("/*@@CSS@@*/", css),
         ("/*@@WASM_GZ_B64@@*/", b64),
-        ("/*@@XLSX@@*/", xlsx),
         ("/*@@GLUE@@*/", glue),
-        ("/*@@I18N@@*/", i18n),
         ("/*@@APP@@*/", app),
     ):
         if out.count(marker) != 1:

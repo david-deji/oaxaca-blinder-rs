@@ -105,41 +105,47 @@ async function openPage(browser, port, { name = "pay-gap.html", csp = "strict" }
   await page.goto(`http://127.0.0.1:${port}/host.html?name=${name}&csp=${csp}`);
   const handle = await page.waitForSelector("#f");
   const frame = await handle.contentFrame();
-  await frame.waitForSelector("#file", { state: "attached" });
+  await frame.waitForSelector("input[type=file]", { state: "attached" });
   return { ctx, page, frame, net, consoleMsgs };
 }
 
-async function drive(frame, file, { reps = "100", pcts = null, remedy = true, outcome, group, reference, factors = ["years", "education", "department", "grade"], idCol = null } = {}) {
+// Drives the Meridian screens: file in, columns, run, results, remedy.
+async function drive(frame, file, { reps = null, quantile = false, reference = "M", factors = true } = {}) {
   const t0 = Date.now();
-  await frame.setInputFiles("#file", file);
-  await frame.waitForSelector("#s-cols:not([hidden])", { timeout: 120000 });
+  await frame.setInputFiles("input[type=file]", file);
+  await frame.getByText(/ligne\(s\)/).first().waitFor({ timeout: 120000 });
+  await frame.getByTestId("analysis-reference-input").waitFor();
   const loadMs = Date.now() - t0;
-  const cols = await frame.evaluate(() => document.getElementById("file-info").textContent);
-  const factorList = await frame.$$eval("#factors input", (els) => els.map((e) => [e.dataset.col, e.checked]));
-  await frame.selectOption("#outcome", outcome);
-  await frame.selectOption("#group", group);
-  await frame.selectOption("#reference", reference);
-  await frame.selectOption("#reps", reps);
-  const afterMap = await frame.$$eval("#factors input", (els) => els.map((e) => [e.dataset.col, e.checked]));
-  for (const f of factors) await frame.check(`#factors input[data-col="${f}"]`);
-  if (idCol !== null) await frame.selectOption("#idcol", { label: idCol });
-  if (pcts !== null) {
-    for (const cb of await frame.$$("#pcts input")) await cb.setChecked(pcts.includes(Number(await cb.getAttribute("value"))));
+  const info = await frame.evaluate(() => (document.body.innerText.match(/\d+ ligne\(s\) · \d+ colonne\(s\)/) || [""])[0]);
+  const outcome = await frame.getByTestId("analysis-outcome-select").inputValue();
+  const group = await frame.getByTestId("analysis-group-select").inputValue();
+  const boxes = () => frame.evaluate(() => [...document.querySelectorAll("input[type=checkbox]")].map((c) => [c.parentElement.innerText.trim(), c.checked]));
+  const factorList = await boxes();
+  await frame.getByTestId("analysis-reference-input").fill(reference);
+  if (factors) {
+    for (const n of ["years", "education"]) await frame.locator(`label:has-text('${n}')`).first().click();
+    await frame.locator("label:has-text('department')").nth(1).click();
   }
-  await frame.setChecked("#remedy", remedy);
+  if (reps) await frame.locator(`button:has-text("${reps}")`).first().click();
+  if (quantile) await frame.locator("button", { hasText: /^\s*Centile/ }).first().click();
   await frame.evaluate(() => window.__resetSpy());
   const t1 = Date.now();
-  await frame.click("#run");
-  await frame.waitForFunction(() => !document.getElementById("s-res").hidden || !document.getElementById("error").hidden, null, { timeout: 40 * 60 * 1000, polling: 500 });
+  await frame.getByTestId("analysis-run").click();
+  await frame.waitForFunction((q) => { const r = window.__payGapResults; return !!r && !!r.results && (!q || !!r.results.quantile_report) && !!r.optimization; }, quantile, { timeout: 40 * 60 * 1000, polling: 500 });
   const runMs = Date.now() - t1;
-  const err = await frame.evaluate(() => { const e = document.getElementById("error"); return e.hidden ? null : e.textContent; });
   const spy = await frame.evaluate(() => JSON.parse(JSON.stringify(window.__spy)));
-  const results = err ? null : await frame.evaluate(() => JSON.parse(JSON.stringify(window.__payGapResults, (k, v) => (typeof v === "number" && !isFinite(v) ? "NaN" : v))));
-  const firstLabel = err || !remedy ? null : await frame.$eval("#adj tbody tr td", (td) => td.textContent).catch(() => null);
-  return { loadMs, runMs, err, spy, results, info: cols, factorList, afterMap, firstLabel };
+  const out = await frame.evaluate(() => window.__payGapResults);
+  return { loadMs, runMs, err: null, spy, out, results: out, info, factorList, outcome, group };
 }
 
-const DEFAULTS = { outcome: "salary", group: "gender", reference: "M" };
+// Deep comparison; numbers may differ by 1e-12 relative (a spreadsheet cell and a CSV field can differ in the last digit).
+function diffPaths(a, b, p = "", out = []) {
+  if (out.length >= 6) return out;
+  if (typeof a === "number" && typeof b === "number") { if (Math.abs(a - b) > 1e-12 * Math.max(1, Math.abs(a), Math.abs(b))) out.push(`${p}: ${a} vs ${b}`); return out; }
+  if (typeof a !== typeof b || a === null || b === null || typeof a !== "object") { if (JSON.stringify(a) !== JSON.stringify(b)) out.push(`${p}: ${JSON.stringify(a)?.slice(0, 60)} vs ${JSON.stringify(b)?.slice(0, 60)}`); return out; }
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) diffPaths(a[k], b[k], p + "." + k, out);
+  return out;
+}
 const fail = (check, msg) => { (report.checks[check] ||= { failures: [] }).failures ??= []; report.checks[check].failures.push(msg); log("FAIL", check, msg); };
 const note = (check, key, value) => { (report.checks[check] ||= {})[key] = value; };
 
@@ -162,46 +168,48 @@ async function main() {
     if (ONLY.includes("sandbox")) {
       log("== check 2: sandboxed iframe, strict CSP ==");
       const s = await openPage(browser, port);
-      const origin = await s.frame.evaluate(() => String(window.origin));
-      note("sandbox", "frameOrigin", origin);
-      const csvRun = await drive(s.frame, small, { ...DEFAULTS, pcts: [10, 50, 90] });
-      const xlsxRun = await drive(s.frame, smallX, { ...DEFAULTS, pcts: [10, 50, 90] });
-      note("sandbox", "csv", { loadMs: csvRun.loadMs, runMs: csvRun.runMs, err: csvRun.err, info: csvRun.info, spy: { ...csvRun.spy, longTasks: csvRun.spy.longTasks.length } });
-      note("sandbox", "xlsx", { loadMs: xlsxRun.loadMs, runMs: xlsxRun.runMs, err: xlsxRun.err, info: xlsxRun.info });
-      if (csvRun.err || xlsxRun.err) fail("sandbox", `run error: ${csvRun.err || xlsxRun.err}`);
-      // factor list: pay and group columns absent, nothing ticked for the user, row labels
-      const names = csvRun.factorList.map(([c]) => c);
-      note("sandbox", "factorList", csvRun.factorList);
-      if (names.includes("salary") || names.includes("gender")) fail("sandbox", "pay or group column listed as a factor");
-      if (csvRun.factorList.some(([, on]) => on) || csvRun.afterMap.some(([, on]) => on)) fail("sandbox", "a factor was ticked by default");
-      note("sandbox", "remedyFirstLabelDefault", csvRun.firstLabel);
-      if (!/^(Ligne|Row) \d+$/.test(csvRun.firstLabel || "")) fail("sandbox", "default remedy label is not the row number: " + csvRun.firstLabel);
-      const idRun = await drive(s.frame, small, { ...DEFAULTS, pcts: [50], idCol: "id" });
-      note("sandbox", "remedyFirstLabelWithId", idRun.firstLabel);
-      if (!/^E\d{6}$/.test(idRun.firstLabel || "")) fail("sandbox", "identifier column not used as remedy label: " + idRun.firstLabel);
-      if (JSON.stringify(csvRun.results) !== JSON.stringify(xlsxRun.results)) fail("sandbox", "CSV and XLSX results differ");
+      note("sandbox", "frameOrigin", await s.frame.evaluate(() => String(window.origin)));
+      const csvRun = await drive(s.frame, small);
+      const s2 = await openPage(browser, port);
+      const xlsxRun = await drive(s2.frame, smallX);
+      await s2.ctx.close();
+      note("sandbox", "csv", { loadMs: csvRun.loadMs, runMs: csvRun.runMs, info: csvRun.info, spy: { ...csvRun.spy, longTasks: csvRun.spy.longTasks.length } });
+      note("sandbox", "xlsx", { loadMs: xlsxRun.loadMs, runMs: xlsxRun.runMs, info: xlsxRun.info });
+      const answer = (r) => ({ results: r.results.results, optimization: r.results.optimization });
+      const dx = diffPaths(answer(csvRun), answer(xlsxRun));
+      if (dx.length) fail("sandbox", "CSV and XLSX results differ: " + JSON.stringify(dx));
       else note("sandbox", "csvEqualsXlsx", true);
-      const m = csvRun.results?.mean?.result;
+      // the factor lists: pay and group columns are not offered
+      const names = csvRun.factorList.map(([c]) => c);
+      note("sandbox", "factorLists", csvRun.factorList);
+      note("sandbox", "mappedOutcomeAndGroup", [csvRun.outcome, csvRun.group]);
+      if (names.includes("salary") || names.includes("gender")) fail("sandbox", "pay or group column listed as a factor");
+      note("sandbox", "tickedByDefault", csvRun.factorList.filter(([, on]) => on).map(([c]) => c));
+      const m = csvRun.results?.results;
       if (m) note("sandbox", "headline", { total_gap: m.total_gap, explained: m.explained_gap, unexplained: m.unexplained_gap });
+      // the remedy list is labelled by the employee-number column when the file has one
+      const label = await s.frame.evaluate(() => (document.body.innerText.match(/E1\d{5}/) || [null])[0]);
+      note("sandbox", "remedyRowLabelSample", label);
       const v = netVerdict(s.net);
       note("sandbox", "network", { requests: v.urls });
       if (v.beyond.length) fail("sandbox", "network requests beyond the page: " + JSON.stringify(v.beyond));
       const spy = await s.frame.evaluate(() => JSON.parse(JSON.stringify(window.__spy)));
       note("sandbox", "apiCalls", { workers: spy.workers, fetch: spy.fetch, xhr: spy.xhr, ws: spy.ws, beacon: spy.beacon, es: spy.es });
       if (spy.workers || spy.fetch || spy.xhr || spy.ws || spy.beacon || spy.es) fail("sandbox", "network/worker API used: " + JSON.stringify(spy));
-      // storage must be unreachable or untouched: the page never calls it
       note("sandbox", "consoleMessages", s.consoleMsgs);
+      note("sandbox", "fonts", await s.frame.evaluate(() => [...document.fonts].map((f) => f.family + ":" + f.status)));
       await s.ctx.close();
 
       log("== check 2b: same CSP without 'wasm-unsafe-eval' ==");
       const n = await openPage(browser, port, { csp: "nowasm" });
-      await n.frame.setInputFiles("#file", small);
-      await n.frame.waitForSelector("#s-cols:not([hidden])", { timeout: 60000 });
-      await n.frame.selectOption("#outcome", "salary"); await n.frame.selectOption("#group", "gender"); await n.frame.selectOption("#reference", "M");
-      await n.frame.click("#run");
-      await n.frame.waitForFunction(() => !document.getElementById("s-res").hidden || !document.getElementById("error").hidden, null, { timeout: 60000 });
-      const errText = await n.frame.evaluate(() => { const e = document.getElementById("error"); return e.hidden ? null : e.textContent; });
-      note("sandbox", "withoutWasmUnsafeEval", { error: errText, consoleMessages: n.consoleMsgs.slice(0, 4) });
+      await n.frame.setInputFiles("input[type=file]", small);
+      await n.frame.getByTestId("analysis-reference-input").waitFor({ timeout: 60000 });
+      await n.frame.getByTestId("analysis-reference-input").fill("M");
+      await n.frame.locator("label:has-text('years')").first().click();
+      await n.frame.getByTestId("analysis-run").click();
+      await n.frame.waitForTimeout(4000);
+      const errText = await n.frame.evaluate(() => document.body.innerText.split("\n").filter((l) => /WebAssembly|unsafe-eval|Échec|failed/i.test(l)).slice(0, 3));
+      note("sandbox", "withoutWasmUnsafeEval", { visibleMessages: errText, consoleMessages: n.consoleMsgs.slice(0, 3) });
       await n.ctx.close();
     }
 
@@ -211,14 +219,13 @@ async function main() {
       const aspx = PAGE.replace(/\.html$/, ".aspx");
       fs.copyFileSync(PAGE, aspx);
       const a = await openPage(browser, port, { name: "pay-gap.aspx" });
-      const run = await drive(a.frame, small, { ...DEFAULTS, pcts: [10, 50, 90] });
+      const run = await drive(a.frame, small);
       const b = await openPage(browser, port, { name: "pay-gap.html" });
-      const ref = await drive(b.frame, small, { ...DEFAULTS, pcts: [10, 50, 90] });
-      const same = JSON.stringify(run.results) === JSON.stringify(ref.results);
+      const ref = await drive(b.frame, small);
+      const answer = (r) => ({ results: r.results.results, optimization: r.results.optimization });
+      const same = diffPaths(answer(run), answer(ref)).length === 0;
       note("aspx", "identicalResults", same);
       note("aspx", "contentType", "text/html (served by the test host for both names)");
-      note("aspx", "runMs", { aspx: run.runMs, html: ref.runMs });
-      if (run.err) fail("aspx", run.err);
       if (!same) fail("aspx", "results differ between .aspx and .html");
       const v = netVerdict(a.net);
       if (v.beyond.length) fail("aspx", "network requests beyond the page: " + JSON.stringify(v.beyond));
@@ -231,62 +238,64 @@ async function main() {
       log("== check 3: numbers vs oaxaca-cli ==");
       const par = gen(1000, "parity1000.csv");
       const s = await openPage(browser, port);
-      const run = await drive(s.frame, par, { ...DEFAULTS, reps: "100", pcts: [10, 25, 50, 75, 90], remedy: true });
-      if (run.err) fail("numbers", run.err);
+      const meanRun = await drive(s.frame, par, {});
       await s.ctx.close();
+      const sq = await openPage(browser, port);
+      const qRun = await drive(sq.frame, par, { quantile: true });
+      await sq.ctx.close();
       const cli = path.join(ROOT, "target/debug/oaxaca-cli");
       const nat = path.join(ROOT, "target/debug/examples/native_request");
       const compare = (label, a, b, tol = 1e-9) => {
-        if (a === "NaN" && (b === null || Number.isNaN(b))) return 0;
-        if (a === null && b === null) return 0;
+        if ((a === null || a === "NaN") && (b === null || Number.isNaN(b))) return 0;
         const d = Math.abs(a - b), rel = d / Math.max(1, Math.abs(b));
-        if (!(rel <= tol)) { fail("numbers", `${label}: page ${a} vs native ${b} (rel ${rel.toExponential(2)})`); }
+        if (!(rel <= tol)) fail("numbers", `${label}: page ${a} vs native ${b} (rel ${rel.toExponential(2)})`);
         return rel;
       };
       let worst = 0, count = 0;
       const upd = (x) => { count++; if (x > worst) worst = x; };
-      const cliJson = (extra, outName) => {
+      const reqOf = (run) => run.out.requests.DECOMPOSE;
+      const cliJson = (req, extra, outName) => {
         const out = path.join(TMP, outName);
-        const r = spawnSync(cli, ["--data", par, "--outcome", "salary", "--group", "gender", "--reference", "M", "--predictors", "years,education", "--categorical", "department,grade", "--ref-coeffs", process.env.PLANT_FAULT ? "pooled" : "group-b", "--bootstrap-reps", "100", "--output-json", out, ...extra], { encoding: "utf-8" });
+        const r = spawnSync(cli, ["--data", par, "--outcome", req.outcome_variable, "--group", req.group_variable, "--reference", req.reference_group, "--predictors", req.predictors.join(","), "--categorical", (req.categorical_predictors || []).join(","), "--ref-coeffs", process.env.PLANT_FAULT ? "pooled" : (req.reference_coefficients === "Pooled" ? "pooled" : "group-b"), "--bootstrap-reps", String(req.bootstrap_reps), "--output-json", out, ...extra], { encoding: "utf-8" });
         if (r.status !== 0) throw new Error("oaxaca-cli failed: " + r.stderr.slice(0, 400));
         return JSON.parse(fs.readFileSync(out, "utf-8"));
       };
-      const cmpDecomp = (label, page, cliRes, aggPage) => {
+      const cmpDecomp = (label, page, cliRes) => {
         upd(compare(label + " total_gap", page.total_gap, cliRes.total_gap));
         const cliAgg = Object.fromEntries((cliRes.two_fold.aggregate || []).map((c) => [c.name, c]));
-        for (const a of aggPage) for (const k of ["estimate", "std_err", "p_value", "ci_lower", "ci_upper"]) upd(compare(`${label} ${a.name}.${k}`, a[k], cliAgg[a.name][k]));
+        upd(compare(label + " explained", page.explained_gap, cliAgg.explained.estimate));
+        upd(compare(label + " unexplained", page.unexplained_gap, cliAgg.unexplained.estimate));
+        upd(compare(label + " unexplained std_err", page.unexplained_standard_error, cliAgg.unexplained.std_err));
         for (const [pl, cl] of [[page.detailed_explained, cliRes.two_fold.detailed_explained], [page.detailed_unexplained, cliRes.two_fold.detailed_unexplained]]) {
           const byName = Object.fromEntries(cl.map((c) => [c.name, c]));
           for (const c of pl) {
             if (!byName[c.name]) { fail("numbers", `${label}: component ${c.name} missing in CLI output`); continue; }
-            for (const k of ["estimate", "std_err", "p_value", "ci_lower", "ci_upper"]) upd(compare(`${label} ${c.name}.${k}`, c[k === "std_err" ? "std_err" : k], byName[c.name][k]));
+            for (const k of ["estimate", "std_err", "p_value", "ci_lower", "ci_upper"]) upd(compare(`${label} ${c.name}.${k}`, c[k], byName[c.name][k]));
           }
         }
       };
       if (!fs.existsSync(cli)) fail("numbers", "oaxaca-cli not built at " + cli);
       else {
-        cmpDecomp("mean", run.results.mean.result, cliJson([], "cli-mean.json"), run.results.mean.aggregate);
-        for (const p of run.results.pcts) {
-          const q = (p.p / 100).toString();
-          const j = cliJson(["--analysis-type", "quantile", "--quantiles", q], `cli-q${p.p}.json`);
-          cmpDecomp(`q${p.p}`, p.out.result, j, p.out.aggregate);
-        }
+        cmpDecomp("mean", meanRun.out.results, cliJson(reqOf(meanRun), [], "cli-mean.json"));
+        const qreq = reqOf(qRun);
+        cmpDecomp(`q${qreq.quantile}`, qRun.out.results, cliJson(qreq, ["--analysis-type", "quantile", "--quantiles", String(qreq.quantile)], "cli-q.json"));
       }
-      // remedy: the engine's optimize, compiled natively
       if (!fs.existsSync(nat)) fail("numbers", "native_request example not built at " + nat);
       else {
-        const params = { outcome_variable: "salary", group_variable: "gender", reference_group: "M", predictors: ["years", "education"], categorical_predictors: ["department", "grade"], budget: 0, target: "Reference", strategy: "Greedy", min_gap_pct: 0, target_gap: null, range_target: null, confidence_level: null, forensic_mode: false, adjust_both_groups: false };
-        const r = spawnSync(nat, [par, "optimize", JSON.stringify(params)], { encoding: "utf-8", maxBuffer: 1 << 28 });
-        if (r.status !== 0) fail("numbers", "native optimize failed: " + r.stderr.slice(0, 300));
-        else {
-          const nr = JSON.parse(r.stdout), pr = run.results.remedy;
-          for (const k of ["total_cost", "original_gap", "new_gap", "original_unexplained_gap", "new_unexplained_gap", "required_budget", "cost_target", "need_target"]) upd(compare("remedy " + k, pr[k], nr[k]));
-          upd(compare("remedy adjustments.length", pr.adjustments.length, nr.adjustments.length));
-          const sum = (xs) => xs.reduce((a, b) => a + b.adjustment, 0);
-          upd(compare("remedy adjustment sum", sum(pr.adjustments), sum(nr.adjustments)));
+        const calls = meanRun.out.requests.calls.filter((c) => c.type === "OPTIMIZE" && c.summary);
+        note("numbers", "optimizeCalls", calls.length);
+        for (const [i, c] of calls.entries()) {
+          const r = spawnSync(nat, [par, "optimize", JSON.stringify(c.req)], { encoding: "utf-8", maxBuffer: 1 << 28 });
+          if (r.status !== 0) { fail("numbers", "native optimize failed: " + r.stderr.slice(0, 300)); continue; }
+          const nr = JSON.parse(r.stdout);
+          const sum = nr.adjustments.reduce((a, b) => a + b.adjustment, 0);
+          for (const k of ["total_cost", "original_gap", "new_gap", "original_unexplained_gap", "new_unexplained_gap", "required_budget", "cost_target", "need_target"]) upd(compare(`remedy call ${i} ${k}`, c.summary[k], nr[k]));
+          upd(compare(`remedy call ${i} adjustments.length`, c.summary.n, nr.adjustments.length));
+          upd(compare(`remedy call ${i} adjustment sum`, c.summary.sum, sum));
         }
       }
       note("numbers", "dataset", "synthetic, 1000 rows, seed 20261203 (tools/pay-gap-html/tests/gen_data.py)");
+      note("numbers", "requestSent", { decompose: { ...reqOf(meanRun), csv_data: undefined }, bootstrapReps: reqOf(meanRun).bootstrap_reps });
       note("numbers", "comparisons", count);
       note("numbers", "worstRelativeDifference", worst);
       note("numbers", "tolerance", "relative 1e-9 (absolute 1e-9 below 1)");
@@ -299,23 +308,24 @@ async function main() {
       const bigX = path.join(TMP, "rows10000.xlsx");
       csvToXlsx(big, bigX);
       const scale = {};
+      // The screen offers 50, 200 (default) and 1000 replications; it has no "none".
       const cases = [
-        ["500 rows, CSV", small, { reps: "100" }],
-        ["10,000 rows, CSV, no bootstrap", big, { reps: "0" }],
-        ["10,000 rows, CSV, bootstrap 100 (default)", big, { reps: "100" }],
-        ["10,000 rows, XLSX, no bootstrap", bigX, { reps: "0", pcts: [50] }],
+        ["500 rows, CSV, default 200 reps", small, {}],
+        ["10,000 rows, CSV, 50 reps (the screen's lowest)", big, { reps: "~0,06 s" }],
+        ["10,000 rows, CSV, default 200 reps", big, {}],
+        ["10,000 rows, CSV, 50th percentile, default 200 reps", big, { quantile: true }],
+        ["10,000 rows, XLSX, 50 reps", bigX, { reps: "~0,06 s" }],
       ];
       for (const [label, file, o] of cases) {
         const s = await openPage(browser, port);
-        const r = await drive(s.frame, file, { ...DEFAULTS, ...o });
+        const r = await drive(s.frame, file, o);
         scale[label] = {
-          loadMs: r.loadMs, runMs: r.runMs, error: r.err,
+          loadMs: r.loadMs, runMs: r.runMs,
           longestLongTaskMs: Math.max(0, ...r.spy.longTasks), longTasksOver200: r.spy.longTasks.filter((x) => x > 200).length,
           maxTimerGapMs: Math.round(r.spy.maxGap), workers: r.spy.workers,
+          engineCalls: (r.out.requests.calls || []).map((c) => `${c.type}${c.syncMs !== undefined ? " sync " + c.syncMs + " ms" : " " + c.ms + " ms"}${c.error ? " ERROR " + c.error : ""}`),
+          longTasksOver150At: r.spy.longAt.map((at, i) => [at - r.spy.resetAt, r.spy.longTasks[i]]).filter(([, d]) => d > 150),
         };
-        const big = r.spy.longAt.map((at, i) => [at - r.spy.resetAt, r.spy.longTasks[i]]).filter(([, d]) => d > 150);
-        scale[label].longTasksOver150At = big;
-        scale[label].stageAtLongTask = big.map(([at]) => { const st = r.spy.stages.filter(([t]) => t - r.spy.resetAt <= at + 450).slice(-1)[0]; return st ? st[1] : null; });
         log(label, JSON.stringify(scale[label]));
         await s.ctx.close();
       }

@@ -68,12 +68,19 @@ impl DecompositionJob {
                 return Err(format!("Column '{}' not found in dataset.", col));
             }
         }
-        let keys = KeySupply::FromRaw(&raw_df);
+        Self::start_on_df(df, &req, KeySupply::FromRaw(&raw_df))
+    }
 
+    /// The setup of `run_decomposition_on_df` on an already parsed and cast frame.
+    fn start_on_df(
+        df: DataFrame,
+        req: &DecompositionRequest,
+        keys: KeySupply<'_>,
+    ) -> Result<Self, String> {
         let total_count = df.height();
         let group_col = df.column(&req.group_variable).map_err(|e| e.to_string())?;
         group_col.str().map_err(|e| e.to_string())?;
-        let accounting = row_accounting(&df, &req)?;
+        let accounting = row_accounting(&df, req)?;
 
         let mean_over = |rows: &[usize]| -> Result<f64, String> {
             let mut selected = vec![false; total_count];
@@ -104,7 +111,7 @@ impl DecompositionJob {
             .as_ref()
             .map(|c| c.iter().map(|s| s.as_str()).collect());
         let reps = req.bootstrap_reps.unwrap_or(100);
-        let ref_coef = parse_reference_coefficients(&req)?;
+        let ref_coef = parse_reference_coefficients(req)?;
 
         let (support_block, warnings, group_outcomes) = {
             let mut probe = OaxacaBuilder::new(
@@ -290,6 +297,98 @@ impl DecompositionJob {
     }
 }
 
+/// `verify_adjustments` in slices: the proposed adjustments are applied to the pay column exactly as
+/// `verify_inner` does, then the decomposition of the adjusted pay runs as a [`DecompositionJob`].
+pub struct VerificationJob {
+    inner: DecompositionJob,
+    unresolved_row_keys: usize,
+    adjustments_on_excluded_rows: usize,
+}
+
+impl VerificationJob {
+    /// Applies the adjustments and prepares the decomposition; refusals match `verify_inner`.
+    pub fn start(req: VerificationRequest) -> Result<Self, String> {
+        let params = &req.decomposition_params;
+        parse_reference_coefficients(params)?;
+        let mut df = read_csv(&params.csv_data)?;
+        let row_keys = crate::row_key::RowKeyTable::build(&df)?;
+        let cast_cols = [&params.outcome_variable]
+            .into_iter()
+            .chain(params.predictors.iter());
+        for col in cast_cols {
+            if let Ok(s) = df.column(col) {
+                if s.dtype() != &DataType::Float64 {
+                    let new_s = s
+                        .cast(&DataType::Float64)
+                        .map_err(|_| format!("Column '{}' contains non-numeric data.", col))?;
+                    if new_s.null_count() > s.null_count() {
+                        return Err(format!("Column '{}' contains non-numeric data.", col));
+                    }
+                    df.with_column(new_s).map_err(|e| e.to_string())?;
+                }
+            } else {
+                return Err(format!("Column '{}' not found in dataset.", col));
+            }
+        }
+        let wage_col_name = &params.outcome_variable;
+        let wage_series = df.column(wage_col_name).map_err(|e| e.to_string())?;
+        let ca = wage_series.f64().map_err(|e| e.to_string())?;
+        let mut wage_vec: Vec<Option<f64>> = ca.into_iter().collect();
+        let mut unresolved_row_keys: usize = 0;
+        let accounting = row_accounting(&df, params)?;
+        let analysed = analysed_mask(
+            accounting.total_rows,
+            &accounting.reference_rows,
+            &accounting.target_rows,
+        );
+        let mut adjustments_on_excluded_rows: usize = 0;
+        for adj in &req.adjustments {
+            let Some(row_idx) = row_keys.resolve(adj.index, adj.row_key.as_deref()) else {
+                unresolved_row_keys += 1;
+                continue;
+            };
+            if !analysed.get(row_idx).copied().unwrap_or(false) {
+                adjustments_on_excluded_rows += 1;
+                continue;
+            }
+            if let Some(val) = wage_vec[row_idx] {
+                wage_vec[row_idx] = Some(val + adj.value);
+            }
+        }
+        let new_series = Series::new(wage_col_name.as_str().into(), &wage_vec);
+        df.with_column(new_series).map_err(|e| e.to_string())?;
+        let inner = DecompositionJob::start_on_df(df, params, KeySupply::Ready(&row_keys))?;
+        Ok(VerificationJob {
+            inner,
+            unresolved_row_keys,
+            adjustments_on_excluded_rows,
+        })
+    }
+
+    /// Replicates requested.
+    pub fn total_reps(&self) -> usize {
+        self.inner.total_reps()
+    }
+
+    /// Replicates run so far.
+    pub fn completed_reps(&self) -> usize {
+        self.inner.completed_reps()
+    }
+
+    /// Runs up to `max_reps` more replicates and returns how many ran.
+    pub fn step(&mut self, max_reps: usize) -> usize {
+        self.inner.step(max_reps)
+    }
+
+    /// The result `verify_adjustments` returns for the same request.
+    pub fn finish(self) -> Result<DecompositionResult, String> {
+        let mut result = self.inner.finish()?.result;
+        result.unresolved_row_keys = Some(self.unresolved_row_keys);
+        result.adjustments_on_excluded_rows = self.adjustments_on_excluded_rows;
+        Ok(result)
+    }
+}
+
 #[cfg(feature = "wasm")]
 mod js {
     use super::*;
@@ -325,6 +424,38 @@ mod js {
         pub fn finish(self) -> Result<JsValue, JsValue> {
             let out = self.0.finish().map_err(|e| JsValue::from_str(&e))?;
             Ok(serde_wasm_bindgen::to_value(&out)?)
+        }
+    }
+
+    /// The browser handle of a [`VerificationJob`], used like [`ChunkedDecomposition`].
+    #[wasm_bindgen]
+    pub struct ChunkedVerification(VerificationJob);
+
+    #[wasm_bindgen]
+    impl ChunkedVerification {
+        #[wasm_bindgen(constructor)]
+        pub fn new(val: JsValue) -> Result<ChunkedVerification, JsValue> {
+            let req: VerificationRequest = serde_wasm_bindgen::from_value(val)?;
+            VerificationJob::start(req)
+                .map(ChunkedVerification)
+                .map_err(|e| JsValue::from_str(&e))
+        }
+
+        pub fn total(&self) -> usize {
+            self.0.total_reps()
+        }
+
+        pub fn done(&self) -> usize {
+            self.0.completed_reps()
+        }
+
+        pub fn step(&mut self, max_reps: usize) -> usize {
+            self.0.step(max_reps)
+        }
+
+        pub fn finish(self) -> Result<JsValue, JsValue> {
+            let res = self.0.finish().map_err(|e| JsValue::from_str(&e))?;
+            Ok(serde_wasm_bindgen::to_value(&res)?)
         }
     }
 }
@@ -390,6 +521,29 @@ mod tests {
             assert_eq!(json(&direct), json(&out.result), "q={q:?} 3fold={tf}");
             assert_eq!(out.aggregate.len(), 2);
         }
+    }
+
+    /// A sliced verification equals `verify_inner` for the same adjustments.
+    #[test]
+    fn verification_job_equals_verify() {
+        let make = || VerificationRequest {
+            decomposition_params: request(None, false),
+            adjustments: (0..20)
+                .map(|i| ProposedAdjustment {
+                    index: i * 3,
+                    row_key: None,
+                    value: 1500.0 + i as f64,
+                    predictor_overrides: None,
+                })
+                .collect(),
+            confidence_level: None,
+        };
+        let direct = verify_inner(make()).unwrap();
+        let mut job = VerificationJob::start(make()).unwrap();
+        while job.completed_reps() < job.total_reps() {
+            assert!(job.step(5) > 0);
+        }
+        assert_eq!(json(&direct), json(&job.finish().unwrap()));
     }
 
     #[test]
