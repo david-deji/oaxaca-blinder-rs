@@ -112,6 +112,9 @@ pub fn qr_coefficients(x_rows: &[Vec<f64>], y: &[f64], tau: f64) -> Result<Vec<f
     crate::math::quantile_regression::solve_qr(&x, &yv, tau)
 }
 
+#[cfg(feature = "bootstrap-job")]
+pub use builder::BootstrapJob;
+
 #[cfg(test)]
 mod tests {
     #[test]

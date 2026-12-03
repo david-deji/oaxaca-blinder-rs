@@ -2063,6 +2063,13 @@ impl OaxacaBuilder {
 
 impl OaxacaResults {}
 
+// The sliced bootstrap lives in its own file. Declared after the code above, not before it, so the
+// line numbers of that code (they appear in panic locations inside the shipped WASM) do not move.
+#[cfg(feature = "bootstrap-job")]
+mod job;
+#[cfg(feature = "bootstrap-job")]
+pub use job::BootstrapJob;
+
 #[cfg(test)]
 mod tests {
     use super::*;

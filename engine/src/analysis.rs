@@ -1712,6 +1712,11 @@ pub fn calculate_efficient_frontier_inner(
     Ok(points)
 }
 
+// Declared after the code above so its line numbers stay put (they appear in panic locations in the
+// shipped WASM). `decompose` in slices for a host without workers (the single-file pay-gap page). Off by default.
+#[cfg(feature = "chunked")]
+pub mod chunked;
+
 #[cfg(test)]
 mod tests {
     use super::*;
