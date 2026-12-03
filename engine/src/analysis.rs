@@ -5,6 +5,10 @@ use nalgebra::{DMatrix, DVector};
 use oaxaca_blinder::{OaxacaBuilder, ReferenceCoefficients, RowAccounting};
 use polars::prelude::*;
 
+// `decompose` in slices for a host without workers (the single-file pay-gap page). Off by default.
+#[cfg(feature = "chunked")]
+pub mod chunked;
+
 /// The scheme a decomposition request names. Strict (0120-MERIDIAN S4): an absent value or any
 /// string other than `GroupA`, `GroupB`, `Pooled`, `PooledNoIndicator`, `Weighted` is an error.
 /// It used to fall back to `Pooled`, which made the scheme with the least external

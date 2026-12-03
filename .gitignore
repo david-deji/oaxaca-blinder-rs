@@ -30,3 +30,5 @@ oaxaca_blinder/tests/fixtures/mem_profile_50k.csv
 .agent
 # Python bytecode of scripts/ (verify-live refuses a tree with untracked files outside records/ground/)
 __pycache__/
+# Built single-file page (scripts/build-pay-gap-html.sh); several MB, regenerated, never committed.
+/dist/

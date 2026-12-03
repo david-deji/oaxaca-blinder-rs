@@ -28,6 +28,9 @@ use crate::rows::{
 };
 use crate::types::{ComponentResult, DecompositionDetail, OaxacaResults, TwoFoldResults};
 
+mod job;
+pub use job::BootstrapJob;
+
 /// The number of bootstrap replicates a run uses when [`OaxacaBuilder::bootstrap_reps`] is not
 /// called: 100. A percentile confidence interval needs at least 41. The command line tool uses
 /// the same default for `--bootstrap-reps`.

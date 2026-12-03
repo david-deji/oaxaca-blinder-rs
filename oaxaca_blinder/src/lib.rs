@@ -69,7 +69,7 @@ static MEM_PROFILE_ALLOCATOR: mem_profile::TrackingAllocator = mem_profile::Trac
 #[cfg(feature = "experimental")]
 #[cfg_attr(docsrs, doc(cfg(feature = "experimental")))]
 pub use akm::{AkmBuilder, AkmResult};
-pub use builder::{OaxacaBuilder, DEFAULT_BOOTSTRAP_REPS};
+pub use builder::{BootstrapJob, OaxacaBuilder, DEFAULT_BOOTSTRAP_REPS};
 pub use decomposition::{BudgetAdjustment, ReferenceCoefficients};
 #[cfg(feature = "experimental")]
 #[cfg_attr(docsrs, doc(cfg(feature = "experimental")))]

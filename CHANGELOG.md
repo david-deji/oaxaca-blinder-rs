@@ -6,6 +6,18 @@ interface and can move a published number; every such change is listed under "Mi
 
 ## [Unreleased]
 
+### Added
+
+- `oaxaca_blinder::BootstrapJob` and `OaxacaBuilder::into_bootstrap_job`: the bootstrap of `run` and
+  `decompose_quantile` in slices (`step(n)`, then `finish()`). A job returns the same numbers as the one-shot
+  call, bit for bit on the same platform. For a host that cannot leave one call running.
+- `pay-equity-engine` feature `chunked` (off by default): `ChunkedDecomposition`, `decompose` in slices, with the
+  intervals of the explained and unexplained parts. The default engine build, and the Meridian WASM baselines,
+  are unchanged.
+- `scripts/build-pay-gap-html.sh` builds `dist/pay-gap.html`, one self-contained page that runs the mean and RIF
+  quantile decompositions, bootstrap intervals and the remedy costing in the browser with no network, no storage
+  and no worker (`tools/pay-gap-html/`).
+
 ## [0.3.0] - 2026-10-16
 
 This is the first release since 0.2.2. It breaks the library and the command line in the ways listed under
